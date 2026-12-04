@@ -6,7 +6,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var menu: NSMenu!
     private var naturalScrollingItem: NSMenuItem!
+    private var monitorVolumeItem: NSMenuItem!
     private var openAtLoginItem: NSMenuItem!
+    private let monitorVolume = MonitorVolume()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -32,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             suspensionBehavior: .deliverImmediately
         )
 
+        monitorVolume.start()
         refresh()
     }
 
@@ -102,6 +105,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         naturalScrollingItem.target = self
         menu.addItem(naturalScrollingItem)
 
+        monitorVolumeItem = NSMenuItem(
+            title: "Monitor volume keys",
+            action: #selector(monitorVolumeItemClicked(_:)),
+            keyEquivalent: ""
+        )
+        monitorVolumeItem.target = self
+        monitorVolumeItem.isHidden = !DDCDisplay.isSupported
+        menu.addItem(monitorVolumeItem)
+
         openAtLoginItem = NSMenuItem(
             title: "Open at Login",
             action: #selector(openAtLoginItemClicked(_:)),
@@ -125,6 +137,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         refresh()
+        if !monitorVolume.isEnabled {
+            monitorVolumeItem.state = .off
+            monitorVolumeItem.toolTip = "Let the volume keys control a display's speakers while it is the sound output."
+        } else if monitorVolume.isRunning {
+            monitorVolumeItem.state = .on
+            monitorVolumeItem.toolTip = "The volume keys control a display's speakers while it is the sound output."
+        } else {
+            monitorVolumeItem.state = .mixed
+            monitorVolumeItem.toolTip = "Waiting for the Accessibility permission in System Settings."
+        }
         switch SMAppService.mainApp.status {
         case .enabled:
             openAtLoginItem.state = .on
@@ -141,6 +163,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func naturalScrollingItemClicked(_ sender: NSMenuItem) {
         toggleNaturalScrolling()
+    }
+
+    @objc private func monitorVolumeItemClicked(_ sender: NSMenuItem) {
+        // Clicking while the permission is pending cancels, like Open at Login.
+        monitorVolume.isEnabled.toggle()
+        guard monitorVolume.isEnabled, !monitorVolume.hasPermission else { return }
+
+        // macOS asks by itself, but only the first time.
+        guard !monitorVolume.requestPermission() else { return }
+        let openSettings = showAlert(
+            title: "Allow Deskflip to use the volume keys",
+            message: "Turn on Deskflip under Privacy & Security → Accessibility in System Settings.",
+            buttons: ["Open System Settings", "Cancel"]
+        )
+        if openSettings == .alertFirstButtonReturn,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     @objc private func openAtLoginItemClicked(_ sender: NSMenuItem) {
